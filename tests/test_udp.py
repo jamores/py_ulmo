@@ -43,6 +43,7 @@ def test_receive_rmc(ulmo, sender):
     assert ulmo.getDataValue('speed') == 0.0
     assert ulmo.getDataValue('course') == 310.2
     assert ulmo._nmeadata.isDataFresh() is True
+    assert ulmo.getAll()['course'] == ['310', True]
 
 
 def test_multiple_sentences_per_packet(ulmo, sender):
@@ -73,7 +74,8 @@ def test_queue_drops_oldest(sender):
 
 def test_data_keys_and_unknown_key():
     u = UlmoData(LOCALHOST, 0)
-    assert u.getDataKeys() == {'course', 'speed'}
+    assert {'course', 'speed', 'time', 'sats', 'fix', 'alt', 'lat', 'lon'} == u.getDataKeys()
+    assert [f['key'] for f in u.fields()][:2] == ['speed', 'course']
     assert u.getDataValue('course') == 0.0
     assert u.getDataValue('unknown') is None
 

@@ -1,0 +1,16 @@
+pytest
+pytest-cov
+pytest-profiling
+pytest-xdist
+gprof2dot 
+wheel
+coverage
+junit-xml
+jinja2
+lxml
+
+scapy==2.5.0rc1
+pynmea2
+flask
+
+

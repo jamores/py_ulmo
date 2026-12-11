@@ -40,7 +40,7 @@ def test_latest_rmc_wins():
 
 def test_non_target_sentence_ignored():
     d = NmeaData()
-    assert d.feed_msg(1.0, GGA_STR) is False
+    assert d.feed_msg(1.0, "$GPGLL,4106.48159,N,00115.12580,E,105747,A*23") is False
     assert d.course == 0.0
     assert d.isDataFresh(now=1.0) is False
 

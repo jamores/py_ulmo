@@ -25,16 +25,15 @@ setup(
 	py_modules=[],
 	packages=pkgs,
     # additional packages that will be installed when this one is
-    install_requires=['Jinja2>=2.10',
-                      'lxml>=4.4.2',
-                      'MarkupSafe',
-                      'pynmea2'],
-    # additional data files to be included in package
-    package_data={'':[]},
+    install_requires=['pynmea2'],
+    # web display pages, served from memory by ulmo.web
+    package_data={'ulmo':['www/*']},
+    # 'ulmo' command: NMEA listener + web display
+    entry_points={'console_scripts':['ulmo=ulmo.web:main']},
     # package classifiers
     classifiers=[
         'Development Status :: 3 - Alpha',
-        'Topic :: Software Development :: Code Generators',
+        'Topic :: Scientific/Engineering :: GIS',
         'License :: OSI Approved :: MIT License'
     ]
 )

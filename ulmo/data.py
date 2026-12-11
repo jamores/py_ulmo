@@ -20,9 +20,81 @@ def split_sentences(payload):
     return ['$' + s for s in payload.split('$')[1:] if s]
 
 
+# ---------------------------------------------------------------------------
+# Displayable fields
+# ---------------------------------------------------------------------------
+def _attr(name):
+    return lambda msg: getattr(msg, name)
+
+
+def _float(name):
+    """Numeric getter; VTG fields are Decimal while RMC ones are float."""
+    def get(msg):
+        value = getattr(msg, name)
+        return None if value is None else float(value)
+    return get
+
+
+def _coord(name, raw):
+    """lat/lon getter; pynmea2 reports an empty position as 0.0, we want None."""
+    return lambda msg: getattr(msg, name) if getattr(msg, raw) else None
+
+
+def _fmt_dm(value, hemis, deg_digits):
+    """Decimal degrees -> degrees and decimal minutes, e.g. 41°06.482'N."""
+    hemi = hemis[0] if value >= 0 else hemis[1]
+    value = abs(value)
+    deg = int(value)
+    minutes = (value - deg) * 60
+    return "%0*d°%06.3f'%s" % (deg_digits, deg, minutes, hemi)
+
+
+_FIX_NAMES = {0: 'NO FIX', 1: 'GPS', 2: 'DGPS', 4: 'RTK', 5: 'RTK F', 6: 'DR'}
+
+Field = collections.namedtuple('Field', 'key label unit default sources fmt')
+"""A displayable value.
+
+sources: ((sentence_type, extractor), ...) in order of preference; the value is
+taken from the most recently received of these sentences.
+default: raw value reported before any source sentence was received.
+fmt: raw value -> display text.
+"""
+
+FIELDS = (
+    Field('speed', 'SPEED', 'kn', 0.0,
+          (('RMC', _attr('spd_over_grnd')), ('VTG', _float('spd_over_grnd_kts'))),
+          lambda v: '%.1f' % v),
+    Field('course', 'COURSE', '°', 0.0,
+          (('RMC', _attr('true_course')), ('VTG', _float('true_track'))),
+          lambda v: '%03d' % (int(round(v)) % 360)),
+    Field('time', 'TIME', 'UTC', None,
+          (('ZDA', _attr('timestamp')), ('RMC', _attr('timestamp'))),
+          lambda v: v.strftime('%H:%M:%S')),
+    Field('sats', 'SATS', '', None,
+          (('GGA', _attr('num_sats')),),
+          lambda v: '%d' % int(v)),
+    Field('fix', 'FIX', '', None,
+          (('GGA', _attr('gps_qual')),),
+          lambda v: _FIX_NAMES.get(int(v), str(v))),
+    Field('alt', 'ALT', 'm', None,
+          (('GGA', _attr('altitude')),),
+          lambda v: '%.1f' % v),
+    Field('lat', 'LAT', '', None,
+          (('RMC', _coord('latitude', 'lat')), ('GGA', _coord('latitude', 'lat'))),
+          lambda v: _fmt_dm(v, 'NS', 2)),
+    Field('lon', 'LON', '', None,
+          (('RMC', _coord('longitude', 'lon')), ('GGA', _coord('longitude', 'lon'))),
+          lambda v: _fmt_dm(v, 'EW', 3)),
+)
+FIELDS_BY_KEY = {f.key: f for f in FIELDS}
+
+# errors raised by pynmea2's lazy field conversion or by a formatter
+_VALUE_ERRORS = (ValueError, TypeError, AttributeError, IndexError)
+
+
 class NmeaData(object):
-    TARGET_MSGS = {'RMC'}
-    DATA_KEYS = {'course', 'speed'}
+    TARGET_MSGS = {s for f in FIELDS for s, _ in f.sources}
+    DATA_KEYS = set(FIELDS_BY_KEY)
     FRESH_DATA_SECONDS = 3
 
     def __init__(self):
@@ -50,20 +122,44 @@ class NmeaData(object):
             self._last_msg_t[msg_type] = msg_timestamp
         return True
 
-    def _field(self, msg_type, field):
-        msg = self._last_msg[msg_type]
-        return 0.0 if msg is None else getattr(msg, field)
+    def _extract(self, field):
+        """(raw value, source sentence type) for `field`.
+
+        Uses the most recently received source sentence (ties go to the
+        preferred one). Returns (field.default, None) when there is none, and a
+        None value when the sentence field is empty or invalid.
+        """
+        best = None
+        with self._lock:
+            for msg_type, getter in field.sources:
+                msg = self._last_msg[msg_type]
+                if msg is None:
+                    continue
+                t = self._last_msg_t[msg_type]
+                if best is None or t > best[0]:
+                    best = (t, msg_type, msg, getter)
+        if best is None:
+            return field.default, None
+        _, msg_type, msg, getter = best
+        try:
+            return getter(msg), msg_type
+        except _VALUE_ERRORS:
+            return None, msg_type
+
+    def value(self, key):
+        """Raw value of field `key` (KeyError if unknown)."""
+        return self._extract(FIELDS_BY_KEY[key])[0]
 
     @property
     def course(self):
-        return self._field('RMC', 'true_course')
+        return self.value('course')
 
     @property
     def speed(self):
-        return self._field('RMC', 'spd_over_grnd')
+        return self.value('speed')
 
     def isDataFresh(self, msg='RMC', now=None):
-        """True if `msg` was received within FRESH_DATA_SECONDS of `now`.
+        """True if sentence `msg` was received within FRESH_DATA_SECONDS of `now`.
 
         `now` defaults to the current time.
         """
@@ -73,6 +169,32 @@ class NmeaData(object):
         if now is None:
             now = time.time()
         return abs(now - t) <= self.FRESH_DATA_SECONDS
+
+    @staticmethod
+    def fields():
+        """Describe the displayable fields: [{'key', 'label', 'unit'}, ...]."""
+        return [{'key': f.key, 'label': f.label, 'unit': f.unit} for f in FIELDS]
+
+    def getAll(self, now=None):
+        """Display state of every field: {key: [text or None, fresh]}.
+
+        text is None when no valid value is available; fresh is True only for
+        a valid value whose source sentence is fresh.
+        """
+        if now is None:
+            now = time.time()
+        result = {}
+        for field in FIELDS:
+            value, msg_type = self._extract(field)
+            text = None
+            if msg_type is not None and value is not None:
+                try:
+                    text = field.fmt(value)
+                except _VALUE_ERRORS:
+                    text = None
+            fresh = text is not None and self.isDataFresh(msg_type, now)
+            result[field.key] = [text, fresh]
+        return result
 
 
 class UlmoData(object):
@@ -147,7 +269,15 @@ class UlmoData(object):
         return self._nmeadata.DATA_KEYS
 
     def getDataValue(self, key):
-        """Return the value of `key` (e.g. 'speed', 'course'), or None if unknown."""
+        """Return the raw value of `key` (e.g. 'speed', 'course'), or None if unknown."""
         if key in self._nmeadata.DATA_KEYS:
-            return getattr(self._nmeadata, key)
+            return self._nmeadata.value(key)
         return None
+
+    def fields(self):
+        """See NmeaData.fields()."""
+        return self._nmeadata.fields()
+
+    def getAll(self, now=None):
+        """See NmeaData.getAll()."""
+        return self._nmeadata.getAll(now)

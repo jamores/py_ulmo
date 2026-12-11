@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Ulmo - view settings</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/ulmo.css">
+</head>
+<body class="cfg">
+<main>
+  <h1>View settings</h1>
+
+  <h2>Orientation</h2>
+  <div class="seg" id="o">
+    <button type="button" data-v="a">AUTO</button>
+    <button type="button" data-v="p">PORTRAIT</button>
+    <button type="button" data-v="l">LANDSCAPE</button>
+  </div>
+
+  <h2>Divisions</h2>
+  <div class="seg" id="l">
+    <button type="button" data-v="1">1</button>
+    <button type="button" data-v="2">2</button>
+    <button type="button" data-v="3">3</button>
+    <button type="button" data-v="4">2&times;2</button>
+  </div>
+
+  <h2>Data</h2>
+  <div id="cells"></div>
+
+  <h2>Refresh (seconds)</h2>
+  <div class="seg" id="r">
+    <button type="button" data-v="1">1</button>
+    <button type="button" data-v="2">2</button>
+    <button type="button" data-v="3">3</button>
+    <button type="button" data-v="5">5</button>
+  </div>
+
+  <div class="actions seg">
+    <button type="button" id="cancel">CANCEL</button>
+    <button type="button" id="save" class="primary">SAVE</button>
+  </div>
+</main>
+<noscript>Ulmo needs JavaScript enabled.</noscript>
+<script src="/static/common.js"></script>
+<script src="/static/config.js"></script>
+</body>
+</html>

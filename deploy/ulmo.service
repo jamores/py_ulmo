@@ -1,0 +1,21 @@
+# systemd unit: serve the Ulmo display from boot (e.g. Raspberry Pi Zero W)
+#   sudo cp deploy/ulmo.service /etc/systemd/system/
+#   sudo systemctl enable --now ulmo
+# Adjust ExecStart to where 'pip install' put the 'ulmo' script.
+[Unit]
+Description=Ulmo NMEA web display
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/ulmo --http-port 80 --nmea-port 2433
+DynamicUser=yes
+# allow port 80 without running as root
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+Restart=on-failure
+RestartSec=5
+# stdout/stderr go to the journal; keep it in RAM to spare the SD card
+LogLevelMax=warning
+
+[Install]
+WantedBy=multi-user.target

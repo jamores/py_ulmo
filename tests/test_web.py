@@ -13,7 +13,7 @@ import time
 import pytest
 
 from ulmo import web
-from ulmo.data import SerialSource, UdpSource
+from ulmo.data import EmulationSource, SerialSource, UdpSource, bundled_capture
 
 FIELDS = [{'key': 'speed', 'label': 'SPEED', 'unit': 'kn'},
           {'key': 'course', 'label': 'COURSE', 'unit': '°'}]
@@ -164,7 +164,7 @@ def test_load_assets(tmp_path):
 def test_parse_args():
     a = web.parse_args([])
     assert (a.host, a.http_port, a.source, a.nmea_ip, a.nmea_port) == ('0.0.0.0', 8080, 'udp', '0.0.0.0', 2433)
-    assert (a.serial_dev, a.baud) == (None, None)
+    assert (a.serial_dev, a.baud, a.pcap_file) == (None, None, None)
     a = web.parse_args(['--host', '127.0.0.1', '--http-port', '81', '--nmea-ip', '1.2.3.4', '--nmea-port', '9'])
     assert (a.host, a.http_port, a.nmea_ip, a.nmea_port) == ('127.0.0.1', 81, '1.2.3.4', 9)
 
@@ -177,10 +177,27 @@ def test_parse_args_serial():
     assert (a.serial_dev, a.baud) == ('/dev/ttyUSB0', 9600)
 
 
+def test_parse_args_emulation():
+    a = web.parse_args(['--source', 'emulation'])
+    assert (a.source, a.pcap_file) == ('emulation', bundled_capture())
+    assert (a.nmea_ip, a.serial_dev) == (None, None)
+    a = web.parse_args(['--source', 'emulation', '--pcap-file', '/tmp/x.pcapng'])
+    assert a.pcap_file == '/tmp/x.pcapng'
+
+
+def test_parse_args_emulation_without_bundled_capture(monkeypatch, capsys):
+    monkeypatch.setitem(web._SOURCE_OPTS, 'emulation', {'pcap_file': None})
+    with pytest.raises(SystemExit):
+        web.parse_args(['--source', 'emulation'])
+    assert 'no bundled capture found: give --pcap-file' in capsys.readouterr().err
+
+
 @pytest.mark.parametrize('argv, bad', [
     (['--serial-dev', '/dev/ttyUSB0'], '--serial-dev only applies to --source serial'),
     (['--baud', '9600'], '--baud only applies to --source serial'),
     (['--source', 'serial', '--nmea-port', '9'], '--nmea-port only applies to --source udp'),
+    (['--pcap-file', 'x.pcapng'], '--pcap-file only applies to --source emulation'),
+    (['--source', 'emulation', '--baud', '9600'], '--baud only applies to --source serial'),
     (['--source', 'tcp'], "invalid choice: 'tcp'"),
 ])
 def test_parse_args_rejects(argv, bad, capsys):
@@ -197,6 +214,9 @@ def test_make_source():
     src = web.make_source(web.parse_args(['--source', 'serial', '--serial-dev', 'loop://', '--baud', '9600']))
     assert isinstance(src, SerialSource)
     assert (src._device, src._baudrate) == ('loop://', 9600)
+    src = web.make_source(web.parse_args(['--source', 'emulation', '--pcap-file', 'x.pcapng']))
+    assert isinstance(src, EmulationSource)
+    assert src._path == 'x.pcapng'
 
 
 LOCAL_ARGS = ['--host', '127.0.0.1', '--http-port', '0', '--nmea-ip', '127.0.0.1', '--nmea-port', '0']
@@ -205,7 +225,11 @@ LOCAL_ARGS = ['--host', '127.0.0.1', '--http-port', '0', '--nmea-ip', '127.0.0.1
 SERIAL_ARGS = ['--host', '127.0.0.1', '--http-port', '0', '--source', 'serial', '--serial-dev', 'loop://']
 
 
-@pytest.mark.parametrize('argv', [LOCAL_ARGS, SERIAL_ARGS], ids=['udp', 'serial'])
+EMULATION_ARGS = ['--host', '127.0.0.1', '--http-port', '0', '--source', 'emulation']
+
+
+@pytest.mark.parametrize('argv', [LOCAL_ARGS, SERIAL_ARGS, EMULATION_ARGS],
+                         ids=['udp', 'serial', 'emulation'])
 def test_main_runs_until_sigterm(argv):
     prev = signal.getsignal(signal.SIGTERM)
 
@@ -242,3 +266,4 @@ def test_python_dash_m(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert '--http-port' in out
     assert '--serial-dev' in out
+    assert '--pcap-file' in out

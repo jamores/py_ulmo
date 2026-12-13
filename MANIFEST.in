@@ -1,0 +1,2 @@
+include README.md
+include tests/test_in/capture_synthetic.pcapng

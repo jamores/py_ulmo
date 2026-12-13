@@ -189,12 +189,18 @@ under `/opt/ulmo`.
 
 ```bash
 dev$ cd py_ulmo
-dev$ python -m pip wheel --no-deps -w dist .              # dist/ulmo-1.0.0-py3-none-any.whl
+dev$ tox -e py314,release                                 # run the tests, then build dist/ulmo-<version>-py3-none-any.whl
 dev$ python -m pip download -d dist --only-binary=:all: pynmea2 pyserial   # for offline install
-dev$ scp dist/*.whl pi@ulmo.local:/tmp/
+dev$ scp dist/ulmo-1.0.0-py3-none-any.whl dist/pynmea2-*.whl dist/pyserial-*.whl pi@ulmo.local:/tmp/
 ```
 
-(The wheel includes the web assets `ulmo/www/*` through `package_data`.)
+`tox -e release` builds the wheel through `setup.py`. The package name,
+version, author and description come from `ulmo/__about__.py`, and the web
+assets `ulmo/www/*` are included through `package_data`. It first clears the
+old setuptools `build/` folder and finally lists the wheel's contents, so check
+that list before copying. `dist/` keeps the wheels of earlier versions, so
+copy the version you mean to deploy. Bump `__version__` in
+`ulmo/__about__.py` before building a new release.
 
 ### 6.2 Install on the Pi
 
@@ -353,7 +359,7 @@ to see that all cells update.
 Update:
 
 ```bash
-dev$ python -m pip wheel --no-deps -w dist . && scp dist/ulmo-*.whl pi@ulmo.local:/tmp/
+dev$ tox -e py314,release && scp dist/ulmo-<version>-py3-none-any.whl pi@ulmo.local:/tmp/
 pi$  sudo /opt/ulmo/bin/pip install --upgrade --no-deps /tmp/ulmo-<version>-py3-none-any.whl
 pi$  sudo systemctl restart ulmo
 ```

@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from ulmo.data import UlmoData
+from ulmo.data import UdpSource, UlmoData
 
 RMC_STR = "$GPRMC,105746,A,4106.48159,N,00115.12580,E,0.0,310.2,271122,1.1,E,A*16"
 GGA_STR = "$GPGGA,184353.07,1929.045,S,02410.506,E,1,04,2.6,100.00,M,-33.9,M,,0000*6D"
@@ -20,9 +20,13 @@ def wait_for(cond, timeout=2.0):
     return cond()
 
 
+def udp_data(port=0, **kwargs):
+    return UlmoData(UdpSource(LOCALHOST, port, timeout=TOUT), **kwargs)
+
+
 @pytest.fixture
 def ulmo():
-    u = UlmoData(LOCALHOST, 0, sock_timeout=TOUT)
+    u = udp_data()
     u.start()
     yield u
     u.stop(timeout=2)
@@ -61,7 +65,7 @@ def test_bad_packets_do_not_kill_listener(ulmo, sender):
 
 
 def test_queue_drops_oldest(sender):
-    u = UlmoData(LOCALHOST, 0, sock_timeout=TOUT, queue_size=3)
+    u = udp_data(queue_size=3)
     u.start()
     try:
         for i in range(5):
@@ -73,7 +77,7 @@ def test_queue_drops_oldest(sender):
 
 
 def test_data_keys_and_unknown_key():
-    u = UlmoData(LOCALHOST, 0)
+    u = udp_data()
     assert {'course', 'speed', 'time', 'sats', 'fix', 'alt', 'lat', 'lon'} == u.getDataKeys()
     assert [f['key'] for f in u.fields()][:2] == ['speed', 'course']
     assert u.getDataValue('course') == 0.0
@@ -87,18 +91,18 @@ def test_timeout_then_clean_stop(ulmo):
 
 
 def test_address_before_start():
-    assert UlmoData(LOCALHOST, 0).address is None
+    assert udp_data().address is None
 
 
 def test_stop_before_start():
-    UlmoData(LOCALHOST, 0).stop()
+    udp_data().stop()
 
 
 def test_bind_failure_raises():
     busy = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     busy.bind((LOCALHOST, 0))
     try:
-        u = UlmoData(LOCALHOST, busy.getsockname()[1])
+        u = udp_data(busy.getsockname()[1])
         with pytest.raises(OSError):
             u.start()
         assert u.address is None
@@ -113,10 +117,25 @@ def test_start_twice_raises(ulmo):
 
 
 def test_restart_after_stop():
-    u = UlmoData(LOCALHOST, 0, sock_timeout=TOUT)
+    u = udp_data()
     u.start()
     u.stop(timeout=2)
     u.start()
     assert u._listener.is_alive()
     u.stop(timeout=2)
     assert not u._listener.is_alive()
+
+
+def test_default_source_is_udp():
+    u = UlmoData()
+    assert isinstance(u.source, UdpSource)
+    assert u.source.address is None
+
+
+def test_address_cleared_after_stop():
+    u = udp_data()
+    u.start()
+    assert u.address[0] == LOCALHOST
+    u.stop(timeout=2)
+    assert u.address is None
+    assert u._listener.name == 'ulmo-udp'

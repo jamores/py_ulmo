@@ -1,4 +1,4 @@
-"""ULMO data acquisition: NMEA 0183 sentences received over UDP."""
+"""ULMO data acquisition: NMEA 0183 sentences received over UDP or a serial line."""
 import collections
 import logging
 import socket
@@ -11,9 +11,9 @@ _log = logging.getLogger(__name__)
 
 
 def split_sentences(payload):
-    """Split a raw UDP payload into individual '$'-prefixed NMEA sentences.
+    """Split a raw payload into individual '$'-prefixed NMEA sentences.
 
-    A single packet may carry several sentences separated by CR/LF. Any text
+    A single UDP packet may carry several sentences separated by CR/LF. Any text
     before the first '$' is not a sentence and is discarded.
     """
     payload = payload.replace('\r', '').replace('\n', '')
@@ -197,48 +197,145 @@ class NmeaData(object):
         return result
 
 
-class UlmoData(object):
-    QUEUE_SIZE = 100
-    SERVER_IP = "54.0.20.1"
-    SERVER_PORT = 2433
-    SOCKET_BUFF_LEN = 1024
+class UdpSource(object):
+    """NMEA sentences received as UDP datagrams (one datagram = one chunk)."""
+    name = 'udp'
+    IP = "0.0.0.0"
+    PORT = 2433
+    BUFF_LEN = 1024
     # Bounds how long stop() waits for the listener to notice the stop request
-    SOCKET_TOUT_SEC = 1.0
+    TIMEOUT_SEC = 1.0
 
-    def __init__(self, ip=SERVER_IP, port=SERVER_PORT,
-                 sock_timeout=SOCKET_TOUT_SEC, queue_size=QUEUE_SIZE):
-        self._server_ip = ip
-        self._server_port = port
-        self._sock_timeout = sock_timeout
-        # Raw (timestamp, payload) packets; the oldest are dropped when full.
-        self._queue = collections.deque(maxlen=queue_size)
-        self._nmeadata = NmeaData()
-        self._listener = None
-        self._listener_event = threading.Event()
+    def __init__(self, ip=IP, port=PORT, timeout=TIMEOUT_SEC):
+        self._ip = ip
+        self._port = port
+        self._timeout = timeout
         self._socket = None
 
     @property
     def address(self):
-        """(ip, port) the listener is bound to, or None before start()."""
+        """(ip, port) the socket is bound to, or None while closed."""
         return self._socket.getsockname() if self._socket is not None else None
 
-    def start(self):
-        """Bind the UDP socket and start the listener thread.
-
-        Raises OSError if the socket cannot be bound.
-        """
-        if self._listener is not None and self._listener.is_alive():
-            raise RuntimeError("listener already running")
+    def open(self):
+        """Bind the socket. Raises OSError if it cannot be bound."""
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
-            sock.bind((self._server_ip, self._server_port))
+            sock.bind((self._ip, self._port))
         except OSError:
             sock.close()
             raise
-        sock.settimeout(self._sock_timeout)
+        sock.settimeout(self._timeout)
         self._socket = sock
+
+    def read(self):
+        """Wait up to `timeout` for one datagram: [bytes], or [] on timeout."""
+        try:
+            data, _addr = self._socket.recvfrom(self.BUFF_LEN)
+        except socket.timeout:
+            return []
+        return [data]
+
+    def close(self):
+        if self._socket is not None:
+            self._socket.close()
+            self._socket = None
+
+
+class SerialSource(object):
+    """NMEA sentences read from a serial line (e.g. a 3.3 V TTL UART).
+
+    The line is a byte stream, so a sentence may arrive split across reads:
+    only complete newline-terminated lines are returned, a trailing partial
+    line is kept for the next read.
+    """
+    name = 'serial'
+    DEVICE = "/dev/serial0"
+    BAUDRATE = 4800  # NMEA 0183 standard rate
+    TIMEOUT_SEC = 1.0
+    # NMEA sentences are at most 82 chars; a longer unterminated line is noise
+    MAX_LINE = 1024
+
+    def __init__(self, device=DEVICE, baudrate=BAUDRATE, timeout=TIMEOUT_SEC):
+        self._device = device
+        self._baudrate = baudrate
+        self._timeout = timeout
+        self._serial = None
+        self._buffer = b''
+
+    @property
+    def address(self):
+        """Device name while open, else None."""
+        return self._device if self._serial is not None else None
+
+    def open(self):
+        """Open the device (a path or a pyserial URL such as 'loop://').
+
+        Raises OSError (serial.SerialException) if it cannot be opened.
+        """
+        import serial  # only needed for serial input
+        self._serial = serial.serial_for_url(self._device, baudrate=self._baudrate,
+                                             timeout=self._timeout)
+        self._buffer = b''
+
+    def read(self):
+        """Wait up to `timeout` for data: the complete lines received, maybe []."""
+        data = self._serial.read(self._serial.in_waiting or 1)
+        if not data:
+            return []
+        lines = (self._buffer + data).split(b'\n')
+        self._buffer = lines.pop()
+        if len(self._buffer) > self.MAX_LINE:
+            _log.debug("dropping %d bytes without line end", len(self._buffer))
+            self._buffer = b''
+        return [line for line in lines if line.strip()]
+
+    def close(self):
+        if self._serial is not None:
+            self._serial.close()
+            self._serial = None
+
+
+class UlmoData(object):
+    """Collects NMEA data from a source (UdpSource, SerialSource) in a thread.
+
+    source: object with open(), read() -> [bytes chunk, ...] (waiting at most
+    a short timeout), close() and an `address` property. read() or open()
+    raising OSError makes the listener close the source and reopen it every
+    `reopen_delay` seconds until it succeeds or stop() is called.
+    """
+    QUEUE_SIZE = 100
+    REOPEN_DELAY_SEC = 2.0
+
+    def __init__(self, source=None, queue_size=QUEUE_SIZE, reopen_delay=REOPEN_DELAY_SEC):
+        self._source = source if source is not None else UdpSource()
+        self._reopen_delay = reopen_delay
+        # Raw (timestamp, payload) chunks; the oldest are dropped when full.
+        self._queue = collections.deque(maxlen=queue_size)
+        self._nmeadata = NmeaData()
+        self._listener = None
+        self._listener_event = threading.Event()
+
+    @property
+    def source(self):
+        return self._source
+
+    @property
+    def address(self):
+        """Where the source receives data (see its `address`), None when closed."""
+        return self._source.address
+
+    def start(self):
+        """Open the source and start the listener thread.
+
+        Raises OSError if the source cannot be opened.
+        """
+        if self._listener is not None and self._listener.is_alive():
+            raise RuntimeError("listener already running")
+        self._source.open()
         self._listener_event.clear()
-        self._listener = threading.Thread(target=self._worker, name='ulmo-udp', daemon=True)
+        self._listener = threading.Thread(target=self._worker, daemon=True,
+                                          name='ulmo-' + self._source.name)
         self._listener.start()
 
     def stop(self, timeout=None):
@@ -251,12 +348,27 @@ class UlmoData(object):
         try:
             while not self._listener_event.is_set():
                 try:
-                    data_raw, _addr = self._socket.recvfrom(self.SOCKET_BUFF_LEN)
-                except socket.timeout:
+                    chunks = self._source.read()
+                except OSError as exc:
+                    _log.warning("%s input failed: %s; reopening", self._source.name, exc)
+                    self._reopen()
                     continue
-                self._handle_packet(time.time(), data_raw)
+                for chunk in chunks:
+                    self._handle_packet(time.time(), chunk)
         finally:
-            self._socket.close()
+            self._source.close()
+
+    def _reopen(self):
+        """Close the source, then retry opening it until it works or stop()."""
+        self._source.close()
+        while not self._listener_event.wait(self._reopen_delay):
+            try:
+                self._source.open()
+            except OSError as exc:
+                _log.debug("%s reopen failed: %s", self._source.name, exc)
+                continue
+            _log.warning("%s input reopened", self._source.name)
+            return
 
     def _handle_packet(self, timestamp, data_raw):
         data = data_raw.decode('ascii', errors='replace')

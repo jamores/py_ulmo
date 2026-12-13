@@ -14,7 +14,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from ulmo import __about__
-from ulmo.data import UlmoData
+from ulmo.data import SerialSource, UdpSource, UlmoData
 
 WWW_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'www')
 
@@ -112,14 +112,44 @@ class UlmoServer(ThreadingHTTPServer):
         super().__init__(address, UlmoHandler)
 
 
+# per-source options: {source: {dest: default}}
+_SOURCE_OPTS = {
+    'udp': {'nmea_ip': UdpSource.IP, 'nmea_port': UdpSource.PORT},
+    'serial': {'serial_dev': SerialSource.DEVICE, 'baud': SerialSource.BAUDRATE},
+}
+
+
 def parse_args(argv=None):
     p = argparse.ArgumentParser(prog='ulmo', description=__about__.__brief__)
     p.add_argument('--host', default='0.0.0.0', help='HTTP listen address (default: %(default)s)')
     p.add_argument('--http-port', type=int, default=8080, help='HTTP port (default: %(default)s)')
-    p.add_argument('--nmea-ip', default='0.0.0.0', help='UDP address NMEA data arrives on (default: %(default)s)')
-    p.add_argument('--nmea-port', type=int, default=UlmoData.SERVER_PORT,
-                   help='UDP port NMEA data arrives on (default: %(default)s)')
-    return p.parse_args(argv)
+    p.add_argument('--source', choices=sorted(_SOURCE_OPTS), default='udp',
+                   help='where NMEA data comes from (default: %(default)s)')
+    udp = p.add_argument_group('udp source')
+    udp.add_argument('--nmea-ip', help='UDP address NMEA data arrives on (default: %s)' % UdpSource.IP)
+    udp.add_argument('--nmea-port', type=int,
+                     help='UDP port NMEA data arrives on (default: %d)' % UdpSource.PORT)
+    ser = p.add_argument_group('serial source')
+    ser.add_argument('--serial-dev',
+                     help='serial device NMEA data arrives on (default: %s)' % SerialSource.DEVICE)
+    ser.add_argument('--baud', type=int,
+                     help='serial line speed (default: %d)' % SerialSource.BAUDRATE)
+    args = p.parse_args(argv)
+    for source, opts in _SOURCE_OPTS.items():
+        for dest, default in opts.items():
+            if source == args.source:
+                if getattr(args, dest) is None:
+                    setattr(args, dest, default)
+            elif getattr(args, dest) is not None:
+                p.error('--%s only applies to --source %s' % (dest.replace('_', '-'), source))
+    return args
+
+
+def make_source(args):
+    """The data source selected by parse_args() `args`."""
+    if args.source == 'serial':
+        return SerialSource(args.serial_dev, args.baud)
+    return UdpSource(args.nmea_ip, args.nmea_port)
 
 
 def _on_sigterm(signum, frame):
@@ -129,7 +159,7 @@ def _on_sigterm(signum, frame):
 def main(argv=None):
     """Run the NMEA listener and the web server until SIGINT/SIGTERM."""
     args = parse_args(argv)
-    data = UlmoData(args.nmea_ip, args.nmea_port)
+    data = UlmoData(make_source(args))
     data.start()
     try:
         server = UlmoServer((args.host, args.http_port), data)

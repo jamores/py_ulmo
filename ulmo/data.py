@@ -1,11 +1,15 @@
-"""ULMO data acquisition: NMEA 0183 sentences received over UDP or a serial line."""
+"""ULMO data acquisition: NMEA 0183 sentences received over UDP, a serial line,
+or replayed from a capture file (emulation)."""
 import collections
 import logging
+import os
 import socket
 import threading
 import time
 
 import pynmea2
+
+from ulmo import pcap
 
 _log = logging.getLogger(__name__)
 
@@ -296,8 +300,84 @@ class SerialSource(object):
             self._serial = None
 
 
+def bundled_capture(candidates=None):
+    """Path of the capture replayed by default in emulation, or None if missing.
+
+    Installed wheels ship it inside the package (see setup.py); a source
+    checkout uses the copy under tests/test_in.
+    """
+    if candidates is None:
+        here = os.path.dirname(os.path.abspath(__file__))
+        candidates = (os.path.join(here, 'capture', EmulationSource.CAPTURE_NAME),
+                      os.path.join(here, os.pardir, 'tests', 'test_in', EmulationSource.CAPTURE_NAME))
+    return next((os.path.normpath(c) for c in candidates if os.path.isfile(c)), None)
+
+
+class EmulationSource(object):
+    """NMEA sentences replayed from a pcapng capture, for demos without a GPS.
+
+    The UDP payloads sent from `sport` are returned one per read() with the
+    capture's original timing, and the capture is replayed in a loop.
+    """
+    name = 'emulation'
+    CAPTURE_NAME = 'capture_synthetic.pcapng'
+    SPORT = 2433
+    TIMEOUT_SEC = 1.0
+    # pause between the end of the capture and its next replay
+    LOOP_GAP_SEC = 1.0
+    # longest wait between two packets (bounds idle gaps in a real capture)
+    MAX_GAP_SEC = 5.0
+
+    def __init__(self, path=None, sport=SPORT, timeout=TIMEOUT_SEC, clock=time.monotonic):
+        self._path = path if path is not None else bundled_capture()
+        self._sport = sport
+        self._timeout = timeout
+        self._clock = clock
+        self._packets = None
+        self._index = 0
+        self._due = 0.0
+
+    @property
+    def address(self):
+        """Capture file path while open, else None."""
+        return self._path if self._packets is not None else None
+
+    def open(self):
+        """Load the capture. Raises OSError if it is missing, unreadable or empty."""
+        if self._path is None:
+            raise FileNotFoundError('no capture file bundled for emulation')
+        try:
+            packets = pcap.read_udp(self._path, self._sport)
+        except ValueError as exc:
+            raise OSError(str(exc)) from exc
+        if not packets:
+            raise OSError('%s: no UDP packets from port %d' % (self._path, self._sport))
+        self._packets = packets
+        self._index = 0
+        self._due = self._clock()
+
+    def read(self):
+        """Wait up to `timeout` for the next packet: [bytes], or [] if not due yet."""
+        wait = self._due - self._clock()
+        if wait > 0:
+            time.sleep(min(wait, self._timeout))
+            if self._due > self._clock():
+                return []
+        t, payload = self._packets[self._index]
+        self._index += 1
+        if self._index < len(self._packets):
+            gap = min(max(self._packets[self._index][0] - t, 0.0), self.MAX_GAP_SEC)
+        else:
+            self._index, gap = 0, self.LOOP_GAP_SEC
+        self._due += gap
+        return [payload]
+
+    def close(self):
+        self._packets = None
+
+
 class UlmoData(object):
-    """Collects NMEA data from a source (UdpSource, SerialSource) in a thread.
+    """Collects NMEA data from a source (UdpSource, SerialSource, EmulationSource) in a thread.
 
     source: object with open(), read() -> [bytes chunk, ...] (waiting at most
     a short timeout), close() and an `address` property. read() or open()

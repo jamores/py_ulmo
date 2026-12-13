@@ -225,6 +225,7 @@ pi$ sudo /opt/ulmo/bin/pip install ~/py_ulmo
 pi$ /opt/ulmo/bin/ulmo --http-port 8080 --nmea-port 1433             # UDP (adjust port, §2.1)
 pi$ /opt/ulmo/bin/ulmo --http-port 8080 --source serial \
         --serial-dev /dev/serial0 --baud 4800                         # serial
+pi$ /opt/ulmo/bin/ulmo --http-port 8080 --source emulation       # demo: replay bundled capture
 ```
 
 Open `http://<pi-address>:8080/` in a browser; stop with `Ctrl+C`.
@@ -237,11 +238,12 @@ group – it is by default for the first user on Raspberry Pi OS.)
 |---|---|---|---|
 | `--host` | `0.0.0.0` | all | HTTP listen address (`0.0.0.0` = all interfaces) |
 | `--http-port` | `8080` | all | HTTP port |
-| `--source` | `udp` | all | `udp` or `serial` |
+| `--source` | `udp` | all | `udp`, `serial` or `emulation` |
 | `--nmea-ip` | `0.0.0.0` | udp | Local address to bind the UDP socket to. Keep `0.0.0.0` to receive broadcasts |
 | `--nmea-port` | `2433` | udp | UDP port NMEA datagrams are **sent to** |
 | `--serial-dev` | `/dev/serial0` | serial | Serial device path or pyserial URL |
 | `--baud` | `4800` | serial | Line speed (4800 is the NMEA 0183 standard; many GPS modules use 9600) |
+| `--pcap-file` | bundled `capture_synthetic.pcapng` | emulation | pcapng capture whose UDP NMEA packets (source port 2433) are replayed in a loop, with their original timing |
 
 Using an option of the non-selected source is an error
 (e.g. `--baud` with `--source udp`).

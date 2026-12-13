@@ -14,7 +14,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from ulmo import __about__
-from ulmo.data import SerialSource, UdpSource, UlmoData
+from ulmo.data import EmulationSource, SerialSource, UdpSource, UlmoData, bundled_capture
 
 WWW_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'www')
 
@@ -116,6 +116,7 @@ class UlmoServer(ThreadingHTTPServer):
 _SOURCE_OPTS = {
     'udp': {'nmea_ip': UdpSource.IP, 'nmea_port': UdpSource.PORT},
     'serial': {'serial_dev': SerialSource.DEVICE, 'baud': SerialSource.BAUDRATE},
+    'emulation': {'pcap_file': bundled_capture()},
 }
 
 
@@ -134,6 +135,10 @@ def parse_args(argv=None):
                      help='serial device NMEA data arrives on (default: %s)' % SerialSource.DEVICE)
     ser.add_argument('--baud', type=int,
                      help='serial line speed (default: %d)' % SerialSource.BAUDRATE)
+    emu = p.add_argument_group('emulation source',
+                               'replay a pcapng capture in a loop instead of receiving live data')
+    emu.add_argument('--pcap-file',
+                     help='capture to replay (default: the bundled %s)' % EmulationSource.CAPTURE_NAME)
     args = p.parse_args(argv)
     for source, opts in _SOURCE_OPTS.items():
         for dest, default in opts.items():
@@ -142,6 +147,8 @@ def parse_args(argv=None):
                     setattr(args, dest, default)
             elif getattr(args, dest) is not None:
                 p.error('--%s only applies to --source %s' % (dest.replace('_', '-'), source))
+    if args.source == 'emulation' and args.pcap_file is None:
+        p.error('no bundled capture found: give --pcap-file')
     return args
 
 
@@ -149,6 +156,8 @@ def make_source(args):
     """The data source selected by parse_args() `args`."""
     if args.source == 'serial':
         return SerialSource(args.serial_dev, args.baud)
+    if args.source == 'emulation':
+        return EmulationSource(args.pcap_file)
     return UdpSource(args.nmea_ip, args.nmea_port)
 
 

@@ -25,10 +25,10 @@ setup(
 	py_modules=[],
 	packages=pkgs,
     # additional packages that will be installed when this one is
-    install_requires=['pynmea2'],
+    install_requires=['pynmea2', 'pyserial'],
     # web display pages, served from memory by ulmo.web
     package_data={'ulmo':['www/*']},
-    # 'ulmo' command: NMEA listener + web display
+    # 'ulmo' command: NMEA listener (UDP or serial) + web display
     entry_points={'console_scripts':['ulmo=ulmo.web:main']},
     # package classifiers
     classifiers=[

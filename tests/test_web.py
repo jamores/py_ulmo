@@ -13,6 +13,7 @@ import time
 import pytest
 
 from ulmo import web
+from ulmo.data import SerialSource, UdpSource
 
 FIELDS = [{'key': 'speed', 'label': 'SPEED', 'unit': 'kn'},
           {'key': 'course', 'label': 'COURSE', 'unit': '°'}]
@@ -162,15 +163,50 @@ def test_load_assets(tmp_path):
 
 def test_parse_args():
     a = web.parse_args([])
-    assert (a.host, a.http_port, a.nmea_ip, a.nmea_port) == ('0.0.0.0', 8080, '0.0.0.0', 2433)
+    assert (a.host, a.http_port, a.source, a.nmea_ip, a.nmea_port) == ('0.0.0.0', 8080, 'udp', '0.0.0.0', 2433)
+    assert (a.serial_dev, a.baud) == (None, None)
     a = web.parse_args(['--host', '127.0.0.1', '--http-port', '81', '--nmea-ip', '1.2.3.4', '--nmea-port', '9'])
     assert (a.host, a.http_port, a.nmea_ip, a.nmea_port) == ('127.0.0.1', 81, '1.2.3.4', 9)
+
+
+def test_parse_args_serial():
+    a = web.parse_args(['--source', 'serial'])
+    assert (a.source, a.serial_dev, a.baud) == ('serial', '/dev/serial0', 4800)
+    assert (a.nmea_ip, a.nmea_port) == (None, None)
+    a = web.parse_args(['--source', 'serial', '--serial-dev', '/dev/ttyUSB0', '--baud', '9600'])
+    assert (a.serial_dev, a.baud) == ('/dev/ttyUSB0', 9600)
+
+
+@pytest.mark.parametrize('argv, bad', [
+    (['--serial-dev', '/dev/ttyUSB0'], '--serial-dev only applies to --source serial'),
+    (['--baud', '9600'], '--baud only applies to --source serial'),
+    (['--source', 'serial', '--nmea-port', '9'], '--nmea-port only applies to --source udp'),
+    (['--source', 'tcp'], "invalid choice: 'tcp'"),
+])
+def test_parse_args_rejects(argv, bad, capsys):
+    with pytest.raises(SystemExit) as exc:
+        web.parse_args(argv)
+    assert exc.value.code == 2
+    assert bad in capsys.readouterr().err
+
+
+def test_make_source():
+    src = web.make_source(web.parse_args(['--nmea-ip', '127.0.0.1', '--nmea-port', '9']))
+    assert isinstance(src, UdpSource)
+    assert (src._ip, src._port) == ('127.0.0.1', 9)
+    src = web.make_source(web.parse_args(['--source', 'serial', '--serial-dev', 'loop://', '--baud', '9600']))
+    assert isinstance(src, SerialSource)
+    assert (src._device, src._baudrate) == ('loop://', 9600)
 
 
 LOCAL_ARGS = ['--host', '127.0.0.1', '--http-port', '0', '--nmea-ip', '127.0.0.1', '--nmea-port', '0']
 
 
-def test_main_runs_until_sigterm():
+SERIAL_ARGS = ['--host', '127.0.0.1', '--http-port', '0', '--source', 'serial', '--serial-dev', 'loop://']
+
+
+@pytest.mark.parametrize('argv', [LOCAL_ARGS, SERIAL_ARGS], ids=['udp', 'serial'])
+def test_main_runs_until_sigterm(argv):
     prev = signal.getsignal(signal.SIGTERM)
 
     def terminate():
@@ -181,7 +217,7 @@ def test_main_runs_until_sigterm():
         os.kill(os.getpid(), signal.SIGTERM)
 
     threading.Thread(target=terminate, daemon=True).start()
-    assert web.main(LOCAL_ARGS) == 0
+    assert web.main(argv) == 0
     assert signal.getsignal(signal.SIGTERM) is prev
 
 
@@ -203,4 +239,6 @@ def test_python_dash_m(monkeypatch, capsys):
     with pytest.raises(SystemExit) as exc:
         runpy.run_module('ulmo', run_name='__main__')
     assert exc.value.code == 0
-    assert '--http-port' in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert '--http-port' in out
+    assert '--serial-dev' in out

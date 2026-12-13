@@ -9,5 +9,6 @@ junit-xml
 
 scapy==2.5.0rc1
 pynmea2
+pyserial
 
 

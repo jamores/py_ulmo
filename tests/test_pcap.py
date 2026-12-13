@@ -13,7 +13,8 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 NMEA_PORT = 2433
 
 
-@pytest.mark.parametrize("capture", ["capture_00.pcapng", "capture_01.pcapng", "capture_02.pcapng"])
+@pytest.mark.parametrize("capture", ["capture_00.pcapng", "capture_01.pcapng", "capture_02.pcapng",
+                                     "capture_synthetic.pcapng"])
 def test_replay_capture(capture):
     d = NmeaData()
     udp_packets = rmc_seen = rmc_stored = 0

@@ -2,7 +2,7 @@
 
 One UDP broadcast per second, shaped like the real gateway's packets
 (45.0.20.1:2433 -> 45.0.20.255:1433, CRLF-separated sentences), carrying
-RMC + VTG + GGA + ZDA. At step i (0-based), each value moves by one unit and
+RMC + VTG + GGA + ZDA + VHW + MWV (apparent, then true). At step i (0-based), each value moves by one unit and
 wraps within a range that fits its unit:
 
     field   unit  range / wrap                       value at step i
@@ -14,6 +14,13 @@ wraps within a range that fits its unit:
     alt     m     -100..999                          starts at 900, wraps at i=100
     lat     deg   -89..+89 (S..N), 30.500 min        -89 + i % 179
     lon     deg   -179..+179 (W..E), 45.250 min      -179 + i % 359
+    stw     kn    0.0..29.9, wraps at 300            (i % 300) / 10
+    hdg     deg   true heading 0..359                (90 + i) % 360
+    hdg_m   deg   magnetic = true - 2                (88 + i) % 360
+    awa     deg   apparent wind angle 0..359         (180 + i) % 360
+    aws     kn    0..59, sent in knots               i % 60
+    twa     deg   true wind angle 0..359             (270 + i) % 360
+    tws     kn    0..49, sent in km/h                i % 50
 
 Default length is 720 s (two full course cycles; every wrap occurs at least once).
 
@@ -49,6 +56,13 @@ def values(i):
         'alt': ALT_MIN + (ALT_START - ALT_MIN + i) % span,
         'lat': -89 + i % 179,
         'lon': -179 + i % 359,
+        'stw': (i % 300) / 10.0,
+        'hdg': (90 + i) % 360,
+        'hdg_m': (88 + i) % 360,
+        'awa': (180 + i) % 360,
+        'aws': i % 60,
+        'twa': (270 + i) % 360,
+        'tws': i % 50,
     }
 
 
@@ -76,6 +90,10 @@ def sentences(i):
         _checksum('GPGGA,%s,%s,%s,%s,%s,%d,%02d,0.90,%.1f,M,51.7,M,,'
                   % (hms, lat, ns, lon, ew, v['fix'], v['sats'], v['alt'])),
         _checksum('GPZDA,%s,%s,%s,%s,,' % (hms, t.strftime('%d'), t.strftime('%m'), t.strftime('%Y'))),
+        _checksum('IIVHW,%.1f,T,%.1f,M,%.1f,N,%.2f,K'
+                  % (v['hdg'], v['hdg_m'], v['stw'], v['stw'] * 1.852)),
+        _checksum('IIMWV,%.1f,R,%.1f,N,A' % (v['awa'], v['aws'])),
+        _checksum('IIMWV,%.1f,T,%.3f,K,A' % (v['twa'], v['tws'] * 1.852)),
     ]
 
 

@@ -88,6 +88,13 @@ The screen is divided into 1 to 4 **cells**. Each cell shows one value:
 | Altitude | `ALT` | m | `12.5` | Antenna height above mean sea level. |
 | Latitude | `LAT` | – | `41°06.482'N` | Degrees and decimal minutes. |
 | Longitude | `LON` | – | `002°11.350'E` | Degrees and decimal minutes. |
+| Speed through water | `STW` | kn | `5.2` | Boat speed log (`VHW`). One decimal. |
+| Heading (true) | `HDG` | °T | `245` | Compass heading, true (`VHW`). |
+| Heading (magnetic) | `HDG` | °M | `244` | Compass heading, magnetic (`VHW`). |
+| Apparent wind angle | `AWA` | ° | `045` | Relative to the bow, 000–359 clockwise (`MWV`, reference R). |
+| Apparent wind speed | `AWS` | kn | `12.5` | (`MWV`, reference R), converted to knots. |
+| True wind angle | `TWA` | ° | `310` | Relative to the bow, 000–359 clockwise (`MWV`, reference T). |
+| True wind speed | `TWS` | kn | `9.8` | (`MWV`, reference T), converted to knots. |
 
 Fix quality values:
 
@@ -102,7 +109,9 @@ Fix quality values:
 
 > The available values depend on what your NMEA source sends. For instance a
 > source that sends only `RMC` sentences will show SPEED, COURSE, TIME, LAT and
-> LON, while SATS, FIX and ALT stay at `---` (they need `GGA`).
+> LON, while SATS, FIX and ALT stay at `---` (they need `GGA`). Water speed and
+> heading need `VHW` (speed log / compass), wind needs `MWV` (wind instrument);
+> apparent and true wind are shown only if the instrument sends that reference.
 
 ## 4. Configuring a display
 
@@ -146,7 +155,7 @@ http://192.168.1.50/#o=a&l=2&c=speed,course,sats,time&r=1
 |---|---|---|
 | `o` | orientation | `a` auto, `p` portrait, `l` landscape |
 | `l` | layout (divisions) | `1`, `2`, `3`, `4` (= 2×2) |
-| `c` | cell contents, in order | comma-separated keys: `speed`, `course`, `time`, `sats`, `fix`, `alt`, `lat`, `lon` |
+| `c` | cell contents, in order | comma-separated keys: `speed`, `course`, `time`, `sats`, `fix`, `alt`, `lat`, `lon`, `stw`, `hdg`, `hdg_m`, `awa`, `aws`, `twa`, `tws` |
 | `r` | refresh period (s) | `1`–`5` |
 
 Opening such an address applies (and stores) that layout on the device. This
@@ -164,6 +173,7 @@ Ready-made examples:
 | Helm: speed + course, landscape | `#o=l&l=2&c=speed,course&r=1` |
 | Position | `#o=a&l=2&c=lat,lon&r=2` |
 | GPS health | `#o=a&l=4&c=fix,sats,alt,time&r=3` |
+| Wind | `#o=a&l=4&c=awa,aws,twa,tws&r=1` |
 
 ## 6. Troubleshooting
 

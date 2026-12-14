@@ -31,7 +31,7 @@ def test_fields_description():
 
 
 def test_target_messages():
-    assert NmeaData.TARGET_MSGS == {'RMC', 'GGA', 'VTG', 'ZDA'}
+    assert NmeaData.TARGET_MSGS == {'RMC', 'GGA', 'VTG', 'ZDA', 'VHW', 'MWVR', 'MWVT'}
 
 
 def test_get_all_without_data():
@@ -51,6 +51,13 @@ def test_get_all_from_capture_sentences():
         'alt': ['3.1', True],
         'lat': ["41°06.482'N", True],
         'lon': ["001°15.126'E", True],
+        'stw': [None, False],
+        'hdg': [None, False],
+        'hdg_m': [None, False],
+        'awa': [None, False],
+        'aws': [None, False],
+        'twa': [None, False],
+        'tws': [None, False],
     }
 
 
@@ -108,3 +115,60 @@ def test_fix_names(qual, text):
 def test_unknown_key():
     with pytest.raises(KeyError):
         NmeaData().value('nope')
+
+
+def test_vhw_water_speed_and_heading():
+    d = fed((1.0, nmea("IIVHW,245.1,T,243.6,M,5.24,N,9.70,K")))
+    state = d.getAll(now=1.0)
+    assert state['stw'] == ['5.2', True]
+    assert state['hdg'] == ['245', True]
+    assert state['hdg_m'] == ['244', True]
+    assert d.value('stw') == 5.24
+
+
+def test_vhw_speed_from_kmh_and_empty_fields():
+    d = fed((1.0, nmea("IIVHW,,T,,M,,N,18.52,K")))
+    assert d.value('stw') == pytest.approx(10.0)
+    assert d.getAll(now=1.0)['hdg'] == [None, False]
+    d.feed_msg(2.0, nmea("IIVHW,,T,,M,,N,,K"))
+    assert d.getAll(now=2.0)['stw'] == [None, False]
+
+
+def test_mwv_apparent_and_true_kept_apart():
+    d = fed((1.0, nmea("IIMWV,045.0,R,12.5,N,A")),
+            (2.0, nmea("IIMWV,310.4,T,9.8,N,A")))
+    state = d.getAll(now=2.0)
+    assert state['awa'] == ['045', True]
+    assert state['aws'] == ['12.5', True]
+    assert state['twa'] == ['310', True]
+    assert state['tws'] == ['9.8', True]
+    assert d.getAll(now=4.5)['awa'] == ['045', False]
+    assert d.getAll(now=4.5)['twa'] == ['310', True]
+
+
+@pytest.mark.parametrize('speed, unit, knots', [
+    ('10.0', 'N', 10.0),
+    ('18.52', 'K', 10.0),
+    ('5.144', 'M', 10.0),
+    ('11.508', 'S', 10.0),
+])
+def test_mwv_speed_units(speed, unit, knots):
+    d = fed((1.0, nmea("WIMWV,90,R,%s,%s,A" % (speed, unit))))
+    assert d.value('aws') == pytest.approx(knots, abs=1e-3)
+
+
+@pytest.mark.parametrize('body', [
+    "IIMWV,045.0,R,12.5,N,V",      # flagged invalid
+    "IIMWV,045.0,R,12.5,X,A",      # unknown unit
+    "IIMWV,,R,,N,A",               # empty values
+])
+def test_mwv_invalid(body):
+    d = fed((1.0, nmea(body)))
+    assert d.value('aws') is None
+    assert d.getAll(now=1.0)['aws'] == [None, False]
+
+
+def test_mwv_unknown_reference_ignored():
+    d = NmeaData()
+    assert d.feed_msg(1.0, nmea("IIMWV,045.0,X,12.5,N,A")) is False
+    assert d.feed_msg(1.0, nmea("IIMWV,045.0,,12.5,N,A")) is False

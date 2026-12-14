@@ -78,7 +78,8 @@ def test_queue_drops_oldest(sender):
 
 def test_data_keys_and_unknown_key():
     u = udp_data()
-    assert {'course', 'speed', 'time', 'sats', 'fix', 'alt', 'lat', 'lon'} == u.getDataKeys()
+    assert {'course', 'speed', 'time', 'sats', 'fix', 'alt', 'lat', 'lon',
+            'stw', 'hdg', 'hdg_m', 'awa', 'aws', 'twa', 'tws'} == u.getDataKeys()
     assert [f['key'] for f in u.fields()][:2] == ['speed', 'course']
     assert u.getDataValue('course') == 0.0
     assert u.getDataValue('unknown') is None

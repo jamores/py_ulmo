@@ -53,6 +53,48 @@ def _fmt_dm(value, hemis, deg_digits):
     return "%0*d°%06.3f'%s" % (deg_digits, deg, minutes, hemi)
 
 
+def _mwv(name):
+    """MWV getter: None when the sentence is flagged invalid (status V)."""
+    get = _float(name)
+    return lambda msg: get(msg) if msg.status == 'A' else None
+
+
+# MWV wind speed units -> knots: N knots, K km/h, M m/s, S statute mph
+_KN_PER_UNIT = {'N': 1.0, 'K': 1 / 1.852, 'M': 3600 / 1852.0, 'S': 1609.344 / 1852}
+
+
+def _mwv_speed(msg):
+    """MWV wind speed in knots, whatever unit the sentence uses."""
+    speed = _mwv('wind_speed')(msg)
+    factor = _KN_PER_UNIT.get(msg.wind_speed_units)
+    return None if speed is None or factor is None else speed * factor
+
+
+def _vhw_speed(msg):
+    """VHW speed through water in knots, from the km/h field if knots is empty."""
+    if msg.water_speed_knots is not None:
+        return float(msg.water_speed_knots)
+    if msg.water_speed_km is not None:
+        return float(msg.water_speed_km) / 1.852
+    return None
+
+
+def _fmt_angle(v):
+    return '%03d' % (int(round(v)) % 360)
+
+
+def sentence_key(msg):
+    """Storage key of a parsed sentence: its type, talker ignored.
+
+    MWV carries either apparent (reference R) or true (T) wind, and instruments
+    usually send both alternately: they are kept apart as MWVR / MWVT.
+    """
+    msg_type = getattr(msg, 'sentence_type', '').upper()
+    if msg_type == 'MWV':
+        msg_type += (getattr(msg, 'reference', None) or '').upper()
+    return msg_type
+
+
 _FIX_NAMES = {0: 'NO FIX', 1: 'GPS', 2: 'DGPS', 4: 'RTK', 5: 'RTK F', 6: 'DR'}
 
 Field = collections.namedtuple('Field', 'key label unit default sources fmt')
@@ -70,7 +112,7 @@ FIELDS = (
           lambda v: '%.1f' % v),
     Field('course', 'COURSE', '°', 0.0,
           (('RMC', _attr('true_course')), ('VTG', _float('true_track'))),
-          lambda v: '%03d' % (int(round(v)) % 360)),
+          _fmt_angle),
     Field('time', 'TIME', 'UTC', None,
           (('ZDA', _attr('timestamp')), ('RMC', _attr('timestamp'))),
           lambda v: v.strftime('%H:%M:%S')),
@@ -89,6 +131,27 @@ FIELDS = (
     Field('lon', 'LON', '', None,
           (('RMC', _coord('longitude', 'lon')), ('GGA', _coord('longitude', 'lon'))),
           lambda v: _fmt_dm(v, 'EW', 3)),
+    Field('stw', 'STW', 'kn', None,
+          (('VHW', _vhw_speed),),
+          lambda v: '%.1f' % v),
+    Field('hdg', 'HDG', '°T', None,
+          (('VHW', _float('heading_true')),),
+          _fmt_angle),
+    Field('hdg_m', 'HDG', '°M', None,
+          (('VHW', _float('heading_magnetic')),),
+          _fmt_angle),
+    Field('awa', 'AWA', '°', None,
+          (('MWVR', _mwv('wind_angle')),),
+          _fmt_angle),
+    Field('aws', 'AWS', 'kn', None,
+          (('MWVR', _mwv_speed),),
+          lambda v: '%.1f' % v),
+    Field('twa', 'TWA', '°', None,
+          (('MWVT', _mwv('wind_angle')),),
+          _fmt_angle),
+    Field('tws', 'TWS', 'kn', None,
+          (('MWVT', _mwv_speed),),
+          lambda v: '%.1f' % v),
 )
 FIELDS_BY_KEY = {f.key: f for f in FIELDS}
 
@@ -118,7 +181,7 @@ class NmeaData(object):
             _log.debug("ignoring unparsable NMEA sentence %r: %s", msg_string, exc)
             return False
 
-        msg_type = getattr(msg, 'sentence_type', '').upper()
+        msg_type = sentence_key(msg)
         if msg_type not in self.TARGET_MSGS:
             return False
         with self._lock:

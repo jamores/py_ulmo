@@ -29,6 +29,13 @@ def expected(i):
         'alt': '%.1f' % alt,
         'lat': "%02d°30.500'%s" % (abs(lat), 'N' if lat >= 0 else 'S'),
         'lon': "%03d°45.250'%s" % (abs(lon), 'E' if lon >= 0 else 'W'),
+        'stw': '%d.%d' % divmod(i % 300, 10),
+        'hdg': '%03d' % ((90 + i) % 360),
+        'hdg_m': '%03d' % ((88 + i) % 360),
+        'awa': '%03d' % ((180 + i) % 360),
+        'aws': '%d.0' % (i % 60),
+        'twa': '%03d' % ((270 + i) % 360),
+        'tws': '%d.0' % (i % 50),
     }
 
 
@@ -77,6 +84,13 @@ def test_every_value_changes_every_second(states):
     (100, 'alt', '999.0', '-100.0'),
     (179, 'lat', "89°30.500'N", "89°30.500'S"),
     (359, 'lon', "179°45.250'E", "179°45.250'W"),
+    (300, 'stw', '29.9', '0.0'),
+    (270, 'hdg', '359', '000'),
+    (272, 'hdg_m', '359', '000'),
+    (180, 'awa', '359', '000'),
+    (60, 'aws', '59.0', '0.0'),
+    (90, 'twa', '359', '000'),
+    (50, 'tws', '49.0', '0.0'),
 ])
 def test_wraps(states, i, key, before, after):
     assert (states[i - 1][key][0], states[i][key][0]) == (before, after)

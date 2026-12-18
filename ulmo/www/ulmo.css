@@ -36,14 +36,19 @@ body.cfg { overflow: auto; height: auto; }
 .cfg main { display: block; max-width: 640px; margin: 0 auto; padding: 12px 16px 32px; }
 .cfg h1 { font-size: 26px; margin: 4px 0 8px; }
 .cfg h2 { font-size: 20px; margin: 22px 0 8px; }
-.seg { display: -webkit-box; display: -webkit-flex; display: flex; }
+/* Segmented controls use inline-block + explicit widths instead of flexbox:
+   the Kindle's old WebKit shrinks flex/-webkit-box buttons to their text. */
+.seg, .actions { font-size: 0; white-space: nowrap; width: 100%; }
 .seg button, .actions button {
-  -webkit-box-flex: 1; -webkit-flex: 1; flex: 1;
-  min-height: 56px; margin: 0; padding: 0 4px;
+  display: inline-block; vertical-align: top;
+  -webkit-box-sizing: border-box; box-sizing: border-box;
+  height: 56px; margin: 0; padding: 0 4px;
   font-size: 20px; font-weight: bold;
   background: #fff; color: #000; border: 2px solid #000; border-radius: 0;
   -webkit-appearance: none; appearance: none;
 }
+.seg.n3 button { width: 33.333%; }
+.seg.n4 button { width: 25%; }
 .seg button + button { border-left-width: 0; }
 .seg button.on, .actions button.primary { background: #000; color: #fff; }
 .cell-sel { margin: 8px 0; }
@@ -53,4 +58,5 @@ select {
   border: 2px solid #000; border-radius: 0; background: #fff; color: #000;
 }
 .actions { margin-top: 28px; }
-.actions button + button { margin-left: 12px; }
+.actions button { width: 48%; }
+.actions button + button { margin-left: 4%; }

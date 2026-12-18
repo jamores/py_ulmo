@@ -9,7 +9,7 @@ __title__ = u"Ulmo"
 __brief__ = u"description"
 
 # Version
-__version__ = u"1.0.0"
+__version__ = u"1.0.1"
 
 # Author
 __author__ = u"John Doe"

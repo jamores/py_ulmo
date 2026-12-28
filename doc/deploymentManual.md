@@ -101,6 +101,13 @@ flowchart LR
 | `wlan0` | Access point (host) | `10.42.0.1/24`, serves DHCP | Displays, HTTP, SSH |
 | `wlan1` | Client of the NMEA gateway | from the gateway, or fixed | NMEA datagrams (UDP) |
 
+The NMEA source's Wi-Fi network, which `wlan1` joins:
+
+| Setting | Value |
+|---|---|
+| SSID | `OCENAV60981` |
+| Password | not published here: ask the system's owner, and use it in place of `<gateway password>` below |
+
 The setup is in §4.3. The port check of §2.1 applies here too.
 
 ## 3. Hardware and software requirements
@@ -127,7 +134,7 @@ The setup is in §4.3. The port check of §2.1 applies here too.
    * Hostname: `ulmo`
    * Username / password: e.g. `pi` / *a strong password*
    * Wi-Fi: SSID and password of the network the Pi will join (the NMEA gateway's
-     network for §2.1; any network you can reach the Pi on for §2.3), Wi-Fi country
+     network for §2.1, see the table in §2.3; any network you can reach the Pi on for §2.3), Wi-Fi country
    * Locale / timezone
    * *Services*: enable SSH (preferably with public-key authentication)
 4. Write the card, insert it in the Pi, power on. First boot takes a few minutes on a Zero W.
@@ -140,25 +147,52 @@ The setup is in §4.3. The port check of §2.1 applies here too.
    pi$  python3 --version         # must be >= 3.8
    ```
 
-### 4.1 Give the Pi a fixed address (recommended)
+### 4.1 Join the gateway's Wi-Fi and fix the Pi's address (topology §2.1)
 
 Skip this section if the Pi is the access point (§4.2, §4.3): the displays then
 always use `10.42.0.1`.
 
-Kindles and many embedded browsers cannot resolve `ulmo.local`, so users will
-type an IP address. Make it stable either with a DHCP reservation on the
-gateway / router, or statically on the Pi (NetworkManager, Bookworm):
+1. Connect the built-in Wi-Fi to the NMEA gateway. Skip this step if you already
+   entered the gateway's network in Raspberry Pi Imager (§4, step 3).
 
-```bash
-pi$ nmcli connection show                        # find the Wi-Fi connection name
-pi$ sudo nmcli connection modify "preconfigured" \
-        ipv4.method manual ipv4.addresses 45.0.20.50/24 \
-        ipv4.gateway 45.0.20.1 ipv4.dns 45.0.20.1
-pi$ sudo nmcli connection up "preconfigured"
-```
+   Do it after the `apt` commands of §4, step 5: they need Internet access,
+   which the gateway may not provide.
 
-(Replace the connection name and addresses with those of your network; choose
-an address outside the gateway's DHCP pool.)
+   ```bash
+   pi$ sudo nmcli connection add type wifi con-name ulmo-nmea ifname wlan0 ssid 'OCENAV60981' \
+           wifi.powersave 2 \
+           wifi-sec.key-mgmt wpa-psk wifi-sec.psk '<gateway password>' \
+           connection.autoconnect yes connection.autoconnect-priority 10 \
+           connection.autoconnect-retries 0
+   ```
+
+   The options are explained in §4.3, step 3. The connection created by Imager
+   remains as a fallback when the gateway is out of range at boot.
+
+2. *(Recommended)* Give the Pi a fixed address. Kindles and many embedded
+   browsers cannot resolve `ulmo.local`, so users will type an IP address. Make
+   it stable either with a DHCP reservation on the gateway, or on the Pi:
+
+   ```bash
+   pi$ sudo nmcli connection modify ulmo-nmea \
+           ipv4.method manual ipv4.addresses 45.0.20.50/24 \
+           ipv4.gateway 45.0.20.1 ipv4.dns 45.0.20.1
+   ```
+
+   Replace the addresses with those of your network, and choose one outside the
+   gateway's DHCP pool. If you skipped step 1, use the name of the existing
+   connection instead of `ulmo-nmea` (`nmcli connection show` lists it, e.g.
+   `preconfigured`).
+
+3. Switch to the gateway's network. This ends an SSH session that came in
+   through another network: join `OCENAV60981` on the development machine, then
+   log in again.
+
+   ```bash
+   pi$  sudo nmcli connection up ulmo-nmea
+   dev$ ssh pi@45.0.20.50               # or the address given by the gateway
+   pi$  nmcli device status             # wlan0: connected, ulmo-nmea
+   ```
 
 ### 4.2 Pi as Wi-Fi access point (serial topology without an existing network)
 
@@ -208,20 +242,21 @@ interface (§4.3).
 
    ```bash
    pi$ NMEA_MAC=<MAC of the USB adapter>
-   pi$ sudo nmcli connection add type wifi con-name ulmo-nmea ifname '*' ssid '<gateway SSID>' \
+   pi$ sudo nmcli connection add type wifi con-name ulmo-nmea ifname '*' ssid 'OCENAV60981' \
            wifi.mac-address "$NMEA_MAC" wifi.powersave 2 \
            wifi-sec.key-mgmt wpa-psk wifi-sec.psk '<gateway password>' \
            connection.autoconnect yes connection.autoconnect-priority 10 \
            connection.autoconnect-retries 0
    ```
 
-   For an open gateway network, leave out the `wifi-sec` line.
+   For another gateway, replace the SSID and password; if its network is open,
+   leave out the `wifi-sec` line.
    `wifi.powersave 2` turns power saving off, which helps to receive broadcasts
    reliably. `autoconnect-retries 0` keeps trying for as long as the gateway is
    switched off.
 
    Gateways that broadcast need nothing more. If yours sends to one specific
-   address, give `ulmo-nmea` a fixed address as in §4.1 and enter that address
+   address, give `ulmo-nmea` a fixed address as in §4.1, step 2, and enter that address
    in the gateway.
 
 4. Reboot. This ends an SSH session that came in through `wlan0`: join the
@@ -504,6 +539,7 @@ pi$ sudo rm -rf /opt/ulmo
 - [ ] Topology chosen; NMEA destination port (UDP) or device + baud (serial) known
 - [ ] Serial levels are 3.3 V TTL (or a converter is fitted)
 - [ ] Raspberry Pi OS Lite 32-bit installed, SSH works, system updated
+- [ ] Pi connected to the gateway's Wi-Fi (UDP only)
 - [ ] Fixed IP or DHCP reservation for the Pi (not needed when the Pi is the access point)
 - [ ] Two interfaces (§2.3 only): after a reboot, `wlan0` runs `ulmo-ap`, `wlan1` runs `ulmo-nmea`, and a display opens `http://10.42.0.1/`
 - [ ] UART enabled / console disabled (serial only)

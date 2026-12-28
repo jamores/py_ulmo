@@ -33,6 +33,15 @@ Deployment steps:
 
 ## 2. Choose the topology
 
+| Situation | Topology | Wi-Fi interfaces |
+|---|---|---|
+| UDP gateway, and the displays can join the gateway's Wi-Fi | §2.1 | 1 (built-in) |
+| Serial / USB GPS | §2.2 | 1 (built-in) |
+| UDP gateway, but the displays should join a Wi-Fi network hosted by Ulmo | §2.3 | 2 (built-in + USB adapter) |
+
+If the first row describes your boat, the built-in Wi-Fi is enough: a second
+interface only adds hardware and power draw.
+
 ### 2.1 UDP input (Wi-Fi NMEA gateway)
 
 The Pi joins the Wi-Fi network created by the boat's NMEA-to-Wi-Fi gateway,
@@ -67,6 +76,33 @@ flowchart LR
     PI -- "Wi-Fi (AP or client)" --> KINDLE["Kindle / phone"]
 ```
 
+### 2.3 UDP input with Ulmo as Wi-Fi host (two interfaces)
+
+The Pi creates its own Wi-Fi network for the displays on one interface, and
+joins the NMEA gateway's network on the other. Use it when the gateway accepts
+few clients, when its password should not be shared, or when the displays need
+an Ulmo address that never changes (`http://10.42.0.1/`).
+
+```mermaid
+flowchart LR
+    GW["Wi-Fi NMEA gateway<br/>(access point)<br/>e.g. 45.0.20.1"]
+    subgraph PI["Pi Zero W"]
+        W1["wlan1 (USB adapter)<br/>client, e.g. 45.0.20.50"]
+        ULMO["ulmo --source udp"]
+        W0["wlan0 (built-in)<br/>access point, 10.42.0.1"]
+        W1 --> ULMO --> W0
+    end
+    GW -. "UDP broadcast<br/>dst :1433" .-> W1
+    W0 -- "HTTP, Wi-Fi 'ULMO'" --> KINDLE["Kindle / phone"]
+```
+
+| Interface | Role | Address | Used for |
+|---|---|---|---|
+| `wlan0` | Access point (host) | `10.42.0.1/24`, serves DHCP | Displays, HTTP, SSH |
+| `wlan1` | Client of the NMEA gateway | from the gateway, or fixed | NMEA datagrams (UDP) |
+
+The setup is in §4.3. The port check of §2.1 applies here too.
+
 ## 3. Hardware and software requirements
 
 | Item | Requirement / recommendation |
@@ -74,6 +110,7 @@ flowchart LR
 | Board | Raspberry Pi Zero W (ARMv6, 512 MB) – also works on Zero 2 W, 3, 4, 5 |
 | SD card | ≥ 8 GB, A1 class, good brand (endurance cards preferred on a boat) |
 | Power | 5 V / ≥ 1 A micro-USB. On board: a quality 12 V → 5 V USB converter; Pi Zero W draws ~100–250 mA |
+| Second Wi-Fi interface (§2.3 only) | USB Wi-Fi adapter with a driver included in the Raspberry Pi OS kernel, plus a micro-USB OTG adapter. It uses the Zero W's only USB data port, so a USB GPS would also need a hub. Allow for the adapter's extra current: use a ≥ 2 A supply |
 | OS | Raspberry Pi OS **Lite 32-bit** (Bookworm or newer). The Zero W only runs 32-bit (armhf) images |
 | Python | ≥ 3.8 on the target (Bookworm ships 3.11). CI tests on 3.14 |
 | Python deps | `pynmea2`, `pyserial` – both pure Python, no compiler needed |
@@ -90,7 +127,7 @@ flowchart LR
    * Hostname: `ulmo`
    * Username / password: e.g. `pi` / *a strong password*
    * Wi-Fi: SSID and password of the network the Pi will join (the NMEA gateway's
-     network for §2.1), Wi-Fi country
+     network for §2.1; any network you can reach the Pi on for §2.3), Wi-Fi country
    * Locale / timezone
    * *Services*: enable SSH (preferably with public-key authentication)
 4. Write the card, insert it in the Pi, power on. First boot takes a few minutes on a Zero W.
@@ -104,6 +141,9 @@ flowchart LR
    ```
 
 ### 4.1 Give the Pi a fixed address (recommended)
+
+Skip this section if the Pi is the access point (§4.2, §4.3): the displays then
+always use `10.42.0.1`.
 
 Kindles and many embedded browsers cannot resolve `ulmo.local`, so users will
 type an IP address. Make it stable either with a DHCP reservation on the
@@ -127,8 +167,87 @@ pi$ sudo nmcli device wifi hotspot ifname wlan0 ssid ULMO password 'choose-a-pas
 pi$ sudo nmcli connection modify Hotspot connection.autoconnect yes
 ```
 
-The Pi is then reachable at `10.42.0.1`. Note that a Zero W has a single Wi-Fi
-radio: in AP mode it cannot simultaneously join another network.
+The Pi is then reachable at `10.42.0.1`. With this setup `wlan0` is dedicated
+to the access point; to join another network at the same time, add a second
+interface (§4.3).
+
+### 4.3 Access point on `wlan0`, NMEA gateway on `wlan1` (topology §2.3)
+
+1. While the Pi still has Internet access, install the tools used below, then
+   plug in the USB adapter and identify both interfaces:
+
+   ```bash
+   pi$ sudo apt install -y dnsmasq-base ethtool
+   pi$ nmcli device status                               # two devices of type "wifi"
+   pi$ readlink /sys/class/net/wlan*/device/driver       # the built-in one ends in "brcmfmac"
+   pi$ sudo ethtool -P wlan0                             # permanent MAC address
+   pi$ sudo ethtool -P wlan1
+   ```
+
+   The names can be swapped from one boot to the next. The profiles below are
+   therefore tied to the MAC addresses, so each radio keeps its role. If the
+   built-in interface is not `wlan0` on your Pi, use its actual name in the
+   commands of this manual.
+
+2. Create the access point on the built-in interface:
+
+   ```bash
+   pi$ AP_MAC=<MAC of the built-in interface>
+   pi$ sudo nmcli connection add type wifi con-name ulmo-ap ifname '*' ssid ULMO \
+           wifi.mode ap wifi.band bg wifi.channel 6 wifi.mac-address "$AP_MAC" \
+           wifi-sec.key-mgmt wpa-psk wifi-sec.psk 'choose-a-password' \
+           ipv4.method shared ipv4.addresses 10.42.0.1/24 ipv6.method disabled \
+           connection.autoconnect yes connection.autoconnect-priority 10
+   ```
+
+   The password needs at least 8 characters. Prefer a channel (1, 6 or 11) that
+   the gateway does not use. `ipv4.method shared` makes the Pi hand out
+   addresses to the displays.
+
+3. Create the client connection to the gateway on the USB adapter:
+
+   ```bash
+   pi$ NMEA_MAC=<MAC of the USB adapter>
+   pi$ sudo nmcli connection add type wifi con-name ulmo-nmea ifname '*' ssid '<gateway SSID>' \
+           wifi.mac-address "$NMEA_MAC" wifi.powersave 2 \
+           wifi-sec.key-mgmt wpa-psk wifi-sec.psk '<gateway password>' \
+           connection.autoconnect yes connection.autoconnect-priority 10 \
+           connection.autoconnect-retries 0
+   ```
+
+   For an open gateway network, leave out the `wifi-sec` line.
+   `wifi.powersave 2` turns power saving off, which helps to receive broadcasts
+   reliably. `autoconnect-retries 0` keeps trying for as long as the gateway is
+   switched off.
+
+   Gateways that broadcast need nothing more. If yours sends to one specific
+   address, give `ulmo-nmea` a fixed address as in §4.1 and enter that address
+   in the gateway.
+
+4. Reboot. This ends an SSH session that came in through `wlan0`: join the
+   `ULMO` Wi-Fi network and log in again at its address.
+
+   ```bash
+   pi$  sudo reboot
+   dev$ ssh pi@10.42.0.1
+   pi$  nmcli device status             # wlan0: ulmo-ap, wlan1: ulmo-nmea
+   pi$  ip -4 -brief address            # wlan0: 10.42.0.1/24, wlan1: gateway's network
+   ```
+
+   The Wi-Fi connection created by Raspberry Pi Imager remains as a fallback
+   with a lower priority.
+
+The two networks must use different subnets. If the gateway also uses
+`10.42.0.x`, change `ipv4.addresses` of `ulmo-ap`, e.g. to `10.43.0.1/24`.
+
+**Ulmo options.** Neither interface is named on the Ulmo command line; the
+defaults already cover both:
+
+| Option | Value | Why |
+|---|---|---|
+| `--nmea-ip` | leave at `0.0.0.0` | This is a *local* address to listen on, **not the gateway's address**: with the gateway's IP, Ulmo fails to start. With the Pi's own `wlan1` address, Linux does not deliver broadcasts to it |
+| `--nmea-port` | the gateway's destination port, e.g. `1433` | See §2.1 |
+| `--host` | leave at `0.0.0.0` | Serves the page on the access point (and on `wlan1`) |
 
 ## 5. Serial port configuration (serial topology only)
 
@@ -239,7 +358,7 @@ group – it is by default for the first user on Raspberry Pi OS.)
 | `--host` | `0.0.0.0` | all | HTTP listen address (`0.0.0.0` = all interfaces) |
 | `--http-port` | `8080` | all | HTTP port |
 | `--source` | `udp` | all | `udp`, `serial` or `emulation` |
-| `--nmea-ip` | `0.0.0.0` | udp | Local address to bind the UDP socket to. Keep `0.0.0.0` to receive broadcasts |
+| `--nmea-ip` | `0.0.0.0` | udp | Local address to bind the UDP socket to, not the address of the NMEA source. Keep `0.0.0.0` to receive broadcasts |
 | `--nmea-port` | `2433` | udp | UDP port NMEA datagrams are **sent to** |
 | `--serial-dev` | `/dev/serial0` | serial | Serial device path or pyserial URL |
 | `--baud` | `4800` | serial | Line speed (4800 is the NMEA 0183 standard; many GPS modules use 9600) |
@@ -258,7 +377,7 @@ pi$ sudo cp ~/py_ulmo/deploy/ulmo.service /etc/systemd/system/ulmo.service   # o
 pi$ sudo nano /etc/systemd/system/ulmo.service
 ```
 
-Example for the UDP gateway topology (port per §2.1):
+Example for the UDP gateway topologies §2.1 and §2.3 (port per §2.1):
 
 ```ini
 [Unit]
@@ -332,6 +451,9 @@ pi$ sudo apt install -y tcpdump
 pi$ sudo tcpdump -n -i wlan0 -A udp                # which ports does the gateway use?
 ```
 
+With two interfaces (§2.3), the gateway is on `wlan1`: use `-i wlan1`. If nothing
+arrives, check with `nmcli device status` that `wlan1` is connected to `ulmo-nmea`.
+
 Look at the **destination** port of the gateway's packets and match `--nmea-port`.
 
 ### 8.4 Test without a boat
@@ -353,7 +475,7 @@ to see that all cells update.
 | Volatile journal | `/etc/systemd/journald.conf`: `Storage=volatile`, then `sudo systemctl restart systemd-journald` | Keeps logs in RAM, reduces SD-card wear |
 | Read-only root (overlay FS) | `sudo raspi-config` → Performance Options → Overlay File System → enable | Survives abrupt power loss; disable it again before updating |
 | Disable unneeded services | e.g. `sudo systemctl disable --now bluetooth hciuart` (if unused) | Less CPU, less power |
-| Firewall | Allow only HTTP and the NMEA UDP port (e.g. `nftables`/`ufw`) | Ulmo has no authentication |
+| Firewall | Allow only HTTP and the NMEA UDP port (e.g. `nftables`/`ufw`) | Ulmo has no authentication. With two interfaces (§2.3), accept the NMEA port on `wlan1` only, otherwise any device on the `ULMO` network can send it data. Keep DHCP and DNS open on `wlan0` for the displays, and SSH if you use it |
 | Clock | No RTC on the Pi; displayed TIME comes from GPS, not from the Pi clock | Nothing to do, but expect log timestamps to be wrong without network time |
 
 ## 10. Updating and removal
@@ -382,7 +504,8 @@ pi$ sudo rm -rf /opt/ulmo
 - [ ] Topology chosen; NMEA destination port (UDP) or device + baud (serial) known
 - [ ] Serial levels are 3.3 V TTL (or a converter is fitted)
 - [ ] Raspberry Pi OS Lite 32-bit installed, SSH works, system updated
-- [ ] Fixed IP or DHCP reservation for the Pi
+- [ ] Fixed IP or DHCP reservation for the Pi (not needed when the Pi is the access point)
+- [ ] Two interfaces (§2.3 only): after a reboot, `wlan0` runs `ulmo-ap`, `wlan1` runs `ulmo-nmea`, and a display opens `http://10.42.0.1/`
 - [ ] UART enabled / console disabled (serial only)
 - [ ] `/opt/ulmo/bin/ulmo --help` works
 - [ ] `/etc/systemd/system/ulmo.service` `ExecStart` points to `/opt/ulmo/bin/ulmo` with the right options

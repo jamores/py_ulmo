@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# local secrets (Wi-Fi passwords), never commit
+*.local.md
